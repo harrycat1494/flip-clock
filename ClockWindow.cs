@@ -1055,6 +1055,9 @@ internal sealed class ClockWindow : Window
         }
         bool fullScreen = Native.SHQueryUserNotificationState(out int state) == 0
                           && state is Native.QUNS_BUSY or Native.QUNS_RUNNING_D3D_FULL_SCREEN or Native.QUNS_PRESENTATION_MODE;
+        // Windows answers for the whole PC, not per screen. A game on one screen must not hide a clock
+        // that sits on another screen. (Presentation mode is a setting for the whole PC: it still hides.)
+        if (fullScreen && state != Native.QUNS_PRESENTATION_MODE && !FullScreenIsOnMyScreen()) fullScreen = false;
         // A clock dragged as big as its screen is itself what Windows calls a full-screen program.
         // It must not hide from itself (it would never come back).
         if (fullScreen && !_ringing && !CoversItsScreen())
@@ -1069,6 +1072,19 @@ internal sealed class ClockWindow : Window
         ShowAfterFullScreen();
         UpdateTaskbarAnchor();
         KeepOnTop();
+    }
+
+    /// <summary>
+    /// Is the full-screen program on the screen the clock is on? The full-screen program is the window
+    /// in front. If that cannot be told, the answer is yes: the clock then steps aside, as it always did.
+    /// </summary>
+    private bool FullScreenIsOnMyScreen()
+    {
+        if (_hwnd == IntPtr.Zero || !Native.GetWindowRect(_hwnd, out var mine)) return true;
+        IntPtr front = Native.GetForegroundWindow();
+        if (front == IntPtr.Zero || front == _hwnd) return true;
+        return Native.MonitorFromWindow(front, Native.MONITOR_DEFAULTTONEAREST)
+               == Native.MonitorFromRect(ref mine, Native.MONITOR_DEFAULTTONEAREST);
     }
 
     private bool CoversItsScreen()
