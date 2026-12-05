@@ -22,6 +22,7 @@ internal sealed class ClockWindow : Window
     private (double scale, double left, double top)? _compactReturn;
     private readonly DispatcherTimer _guardTimer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(2) };
     private bool _hiddenForFullScreen;
+    private IntPtr _fullScreenWindow; // the window that filled a screen when Windows last said "full-screen"
 
     private readonly Settings _s;
     private readonly ClockFace _face;
@@ -1057,6 +1058,7 @@ internal sealed class ClockWindow : Window
                           && state is Native.QUNS_BUSY or Native.QUNS_RUNNING_D3D_FULL_SCREEN or Native.QUNS_PRESENTATION_MODE;
         // Windows answers for the whole PC, not per screen. A game on one screen must not hide a clock
         // that sits on another screen. (Presentation mode is a setting for the whole PC: it still hides.)
+        if (!fullScreen) _fullScreenWindow = IntPtr.Zero;
         if (fullScreen && state != Native.QUNS_PRESENTATION_MODE && !FullScreenIsOnMyScreen()) fullScreen = false;
         // A clock dragged as big as its screen is itself what Windows calls a full-screen program.
         // It must not hide from itself (it would never come back).
@@ -1076,20 +1078,29 @@ internal sealed class ClockWindow : Window
 
     /// <summary>
     /// Is the full-screen program on the screen the clock is on? The full-screen program is the window
-    /// in front. If that cannot be told, the answer is yes: the clock then steps aside, as it always did.
+    /// in front, as long as that window fills its screen. Windows goes on saying "full-screen" after a
+    /// click on a window on another screen, so the clock remembers which window it was: the window in
+    /// front is then an ordinary one and says nothing about where the full-screen program is.
+    /// If it cannot be told, the answer is yes: the clock then steps aside, as it always did.
     /// </summary>
     private bool FullScreenIsOnMyScreen()
     {
         if (_hwnd == IntPtr.Zero || !Native.GetWindowRect(_hwnd, out var mine)) return true;
         IntPtr front = Native.GetForegroundWindow();
-        if (front == IntPtr.Zero || front == _hwnd) return true;
-        return Native.MonitorFromWindow(front, Native.MONITOR_DEFAULTTONEAREST)
+        if (front != IntPtr.Zero && front != _hwnd && CoversItsScreen(front)) _fullScreenWindow = front;
+        else if (_fullScreenWindow != IntPtr.Zero
+                 && !(Native.IsWindow(_fullScreenWindow) && Native.IsWindowVisible(_fullScreenWindow) && CoversItsScreen(_fullScreenWindow)))
+            _fullScreenWindow = IntPtr.Zero;
+        if (_fullScreenWindow == IntPtr.Zero) return true;
+        return Native.MonitorFromWindow(_fullScreenWindow, Native.MONITOR_DEFAULTTONEAREST)
                == Native.MonitorFromRect(ref mine, Native.MONITOR_DEFAULTTONEAREST);
     }
 
-    private bool CoversItsScreen()
+    private bool CoversItsScreen() => CoversItsScreen(_hwnd);
+
+    private static bool CoversItsScreen(IntPtr hwnd)
     {
-        if (_hwnd == IntPtr.Zero || !Native.GetWindowRect(_hwnd, out var r)) return false;
+        if (hwnd == IntPtr.Zero || !Native.GetWindowRect(hwnd, out var r)) return false;
         var info = new Native.MONITORINFO { cbSize = System.Runtime.InteropServices.Marshal.SizeOf<Native.MONITORINFO>() };
         if (!Native.GetMonitorInfo(Native.MonitorFromRect(ref r, Native.MONITOR_DEFAULTTONEAREST), ref info)) return false;
         var m = info.rcMonitor;
